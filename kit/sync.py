@@ -111,14 +111,20 @@ def sync_playlists(client, conn, me_id: str) -> tuple[int, int, list[str]]:
                 continue
             raise
 
-        tracks = [item.get("track") for item in items]
+        # Since the February 2026 migration /items nests the track under "item"
+        # (where "track" is now a boolean); older payloads used "track".
+        tracks = [
+            entry if isinstance(entry := item.get("item") or item.get("track"), dict)
+            and entry.get("type", "track") == "track" else None
+            for item in items
+        ]
         upsert_tracks(conn, tracks)
 
         conn.execute("DELETE FROM playlist_tracks WHERE playlist_id = ?", (playlist["id"],))
         rows = [
-            (playlist["id"], item["track"]["id"], position, item.get("added_at"))
-            for position, item in enumerate(items)
-            if item.get("track") and item["track"].get("id") and not item["track"].get("is_local")
+            (playlist["id"], track["id"], position, item.get("added_at"))
+            for position, (item, track) in enumerate(zip(items, tracks))
+            if track and track.get("id") and not track.get("is_local")
         ]
         conn.executemany(
             """INSERT OR REPLACE INTO playlist_tracks
